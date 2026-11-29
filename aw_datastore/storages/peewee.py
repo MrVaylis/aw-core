@@ -10,7 +10,7 @@ from typing import (
 )
 
 import iso8601
-from aw_core.dirs import get_data_dir, legacy_testing_suffix
+from aw_core.dirs import get_data_dir, legacy_testing_suffix, require_existing_database_copy
 from aw_core.models import Event
 from playhouse.migrate import SqliteMigrator, migrate
 
@@ -178,6 +178,7 @@ class PeeweeStorage(AbstractStorage):
                 + ".db"
             )
             filepath = os.path.join(data_dir, filename)
+            require_existing_database_copy("aw-server", filename, filepath)
         maybe_recover_malformed_sqlite(filepath)
         self.db = _db
         self.db.init(

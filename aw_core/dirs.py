@@ -5,6 +5,8 @@ from typing import Callable, Optional
 
 import platformdirs
 
+from .paths import configured_root
+
 GetDirFunc = Callable[[Optional[str]], str]
 
 _DEFAULT_APPNAME = "activitywatch"
@@ -28,7 +30,8 @@ _LEGACY_TESTING_FILENAME_MARKERS = (
 
 def get_profile() -> str:
     """Return the active ``AW_PROFILE`` value, or ``""`` for the default profile."""
-    return os.environ.get("AW_PROFILE", "") or ""
+    profile = os.environ.get("AW_PROFILE", "")
+    return "" if profile == "default" else profile
 
 
 def _new_testing_root_exists() -> bool:
@@ -84,6 +87,8 @@ def using_legacy_testing_root() -> bool:
     """
     if get_profile() != _TESTING_PROFILE:
         return False
+    if configured_root("data", _TESTING_APPNAME) and configured_root("config", _TESTING_APPNAME):
+        return False
     if _new_testing_root_exists():
         return False
     return _legacy_testing_artifacts_exist()
@@ -135,8 +140,25 @@ def _get_appname() -> str:
 
 
 def ensure_path_exists(path: str) -> None:
-    if not os.path.exists(path):
-        os.makedirs(path)
+    os.makedirs(path, exist_ok=True)
+
+
+def require_existing_database_copy(module: str, filename: str, destination: str) -> None:
+    """Не создаём пустую БД поверх явно перенесённой истории."""
+    appname = _get_appname()
+    if not configured_root("data", appname) or os.path.isfile(destination):
+        return
+    if os.environ.get("AW_ALLOW_EMPTY_DATA") == "1":
+        return
+    candidates = [os.path.join(platformdirs.user_data_dir(appname), module, filename)]
+    if get_profile() == _TESTING_PROFILE:
+        legacy_filename = filename if "-testing" in filename else filename.replace(".v", "-testing.v", 1)
+        candidates.append(os.path.join(platformdirs.user_data_dir(_DEFAULT_APPNAME), module, legacy_filename))
+    if any(os.path.isfile(path) for path in candidates):
+        raise RuntimeError(
+            f"Configured database {destination} is missing while an existing database is present. "
+            "Stop ActivityWatch and copy its data, or set AW_ALLOW_EMPTY_DATA=1 to start empty."
+        )
 
 
 def _ensure_returned_path_exists(f: GetDirFunc) -> GetDirFunc:
@@ -155,19 +177,22 @@ def _ensure_returned_path_exists(f: GetDirFunc) -> GetDirFunc:
 # (see ActivityWatch/aw-client#119); in tests, patch platformdirs instead.
 @_ensure_returned_path_exists
 def get_data_dir(module_name: Optional[str] = None) -> str:
-    data_dir = platformdirs.user_data_dir(_get_appname())
+    appname = _get_appname()
+    data_dir = configured_root("data", appname) or platformdirs.user_data_dir(appname)
     return os.path.join(data_dir, module_name) if module_name else data_dir
 
 
 @_ensure_returned_path_exists
 def get_cache_dir(module_name: Optional[str] = None) -> str:
-    cache_dir = platformdirs.user_cache_dir(_get_appname())
+    appname = _get_appname()
+    cache_dir = configured_root("cache", appname) or platformdirs.user_cache_dir(appname)
     return os.path.join(cache_dir, module_name) if module_name else cache_dir
 
 
 @_ensure_returned_path_exists
 def get_config_dir(module_name: Optional[str] = None) -> str:
-    config_dir = platformdirs.user_config_dir(_get_appname())
+    appname = _get_appname()
+    config_dir = configured_root("config", appname) or platformdirs.user_config_dir(appname)
     return os.path.join(config_dir, module_name) if module_name else config_dir
 
 
@@ -176,6 +201,10 @@ def get_log_dir(module_name: Optional[str] = None) -> str:  # pragma: no cover
     # on Linux/Unix, platformdirs changed to using XDG_STATE_HOME instead of XDG_DATA_HOME for log_dir in v2.6
     # we want to keep using XDG_DATA_HOME for backwards compatibility
     # https://github.com/ActivityWatch/aw-core/pull/122#issuecomment-1768020335
+    appname = _get_appname()
+    custom_log_dir = configured_root("logs", appname)
+    if custom_log_dir is not None:
+        return os.path.join(custom_log_dir, module_name) if module_name else custom_log_dir
     if sys.platform.startswith("linux"):
         log_dir = platformdirs.user_cache_path(_get_appname()) / "log"
     else:
